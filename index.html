@@ -331,7 +331,59 @@ const DEF=()=>({v:2,homes:[{id:'h1',name:'我的家'}],home:'h1',cat:'all',
  locs:['浴室','櫃子','臥室','廚房','冰箱','儲藏室'],tags:['常用','囤貨','旅行用','送禮'],
  items:[],cart:[],warn:30,view:'list',sort:'exp',hideEmpty:false,collapsed:{}});
 let S=DEF(), F={st:'all',loc:'',tag:''}, saveT;
-function save(){clearTimeout(saveT);saveT=setTimeout(()=>DB.set('state',S),150)}
+function save(){clearTimeout(saveT);saveT=setTimeout(()=>DB.set('state',S),150);scheduleSync()}
+
+/* ========== cloud auto-backup (private GitHub Gist) ========== */
+const GIST_DESC='存貨簿自動備份',GIST_FILE='cunhuobu-backup.json';
+let G={token:'',id:'',last:'',err:''},syncT=null,syncing=false;
+const gh=(path,opt={})=>fetch('https://api.github.com'+path,Object.assign({},opt,{headers:{Authorization:'Bearer '+G.token,Accept:'application/vnd.github+json','Content-Type':'application/json'}})).then(async r=>{if(!r.ok)throw new Error(r.status===401?'金鑰無效或已過期':r.status===404?'找不到備份（金鑰需要 Gists 讀寫權限）':'GitHub 錯誤 '+r.status);return r.status===204?null:r.json()});
+function saveG(){DB.set('gist',G)}
+function scheduleSync(){if(!G.token)return;clearTimeout(syncT);syncT=setTimeout(syncNow,6000)}
+async function syncNow(manual){
+ clearTimeout(syncT);syncT=null;
+ if(!G.token||syncing)return;
+ if(!S.items.length&&!manual)return; // never auto-overwrite the cloud with an empty inventory
+ syncing=true;
+ try{
+  const files={[GIST_FILE]:{content:JSON.stringify(S)}};
+  const j=G.id?await gh('/gists/'+G.id,{method:'PATCH',body:JSON.stringify({files})}):await gh('/gists',{method:'POST',body:JSON.stringify({description:GIST_DESC,public:false,files})});
+  G.id=j.id;G.last=new Date().toISOString();G.err='';
+  if(manual)toast('已備份到雲端');
+ }catch(e){G.err=e.message||'網路錯誤';if(manual)toast('備份失敗：'+G.err)}
+ syncing=false;saveG();pages.forEach(p=>p._isSettings&&p._render());
+}
+async function findGist(){
+ for(let page=1;page<=5;page++){const L=await gh(`/gists?per_page=100&page=${page}`);const f=L.find(g=>g.description===GIST_DESC&&g.files[GIST_FILE]);if(f)return f.id;if(L.length<100)break}
+ return '';
+}
+async function readGist(ref){
+ const g=await gh('/gists/'+ref);const f=g.files[GIST_FILE];if(!f)throw new Error('備份檔不存在');
+ const txt=f.truncated?await fetch(f.raw_url).then(r=>r.text()):f.content;
+ const d=JSON.parse(txt);if(!Array.isArray(d.items))throw new Error('備份格式不正確');return d;
+}
+async function connectGist(token){
+ G.token=token.trim();G.id='';G.err='';
+ try{
+  toast('連線中…');
+  G.id=await findGist();saveG();
+  if(G.id){
+   actions('雲端已經有一份備份',[{t:'從雲端還原到這支手機',fn:()=>restoreGist()},{t:'用這支手機的資料覆蓋雲端',dg:1,fn:()=>syncNow(true)}]);
+  }else{await syncNow(true)}
+ }catch(e){G.err=e.message;saveG();toast('連線失敗：'+e.message)}
+ pages.forEach(p=>p._isSettings&&p._render());
+}
+async function restoreGist(){
+ try{
+  if(!G.id)G.id=await findGist();
+  if(!G.id)return toast('雲端還沒有備份');
+  const commits=await gh(`/gists/${G.id}/commits?per_page=15`);
+  const fmtT=s=>{const d=new Date(s);return `${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`};
+  actions('選擇要還原的版本（最新在最上面）',commits.map((c,i)=>({t:(i===0?'最新 · ':'')+fmtT(c.committed_at),fn:async()=>{
+   try{const d=await readGist(G.id+'/'+c.version);
+    actions(`還原 ${fmtT(c.committed_at)} 的備份？（${d.items.length} 項物品，會取代目前資料）`,[{t:'還原',dg:1,fn:()=>{S=Object.assign(DEF(),d);commit();toast('已從雲端還原')}}]);
+   }catch(e){toast('讀取失敗：'+e.message)}}})));
+ }catch(e){toast('還原失敗：'+e.message)}
+}
 
 /* ========== model helpers ========== */
 const curHome=()=>S.homes.find(h=>h.id===S.home)||S.homes[0];
@@ -797,8 +849,18 @@ function openSettings(){
   <div class="sec">標籤</div><div class="box" style="padding:12px"><div class="chips">${S.tags.map(l=>`<button class="chip" data-td="${esc(l)}">${esc(l)} ✕</button>`).join('')}<button class="chip add" id="sTag">＋ 新增</button></div></div>
   <div class="sec">提醒</div><div class="grp"><div class="fr"><label style="width:auto">到期前幾天開始提醒</label><span class="sp"></span><div class="stp"><button data-w="-5">−</button><b>${S.warn}</b><button data-w="5">＋</button></div></div></div>
   <p class="hint">網頁 App 無法在背景推播，開啟時會在首頁頂端顯示即將到期與已過期的提醒。</p>
-  <div class="sec">資料備份</div><div class="btns"><button class="pill ghost" id="sExp">匯出備份</button><button class="pill ghost" id="sImp">匯入備份</button></div><input type="file" id="sImpF" accept=".json,application/json" hidden>
-  <p class="hint">所有資料只存在這支手機的瀏覽器中，不會上傳。建議定期匯出備份（可存到「檔案」或 iCloud Drive），換手機時再匯入。</p>
+  <div class="sec">雲端自動備份</div>
+  ${G.token?`<div class="grp"><div class="fr"><label style="width:auto">狀態</label><span class="sp"></span><span style="color:var(--${G.err?'bad':'ok'})">${G.err?'⚠︎ '+esc(G.err):G.last?'已同步':'等待第一次備份'}</span></div>
+   <div class="fr"><label style="width:auto">上次備份</label><span class="sp"></span><span class="mut">${G.last?new Date(G.last).toLocaleString('zh-TW',{hour12:false}):'—'}</span></div></div>
+   <div class="btns"><button class="pill" id="gNow">立即備份</button><button class="pill ghost" id="gRes">從雲端還原</button></div>
+   <button class="pill ghost" id="gOff" style="width:100%;color:var(--mute);background:var(--card)">中斷連線（雲端備份會保留）</button>
+   <p class="hint">每次修改後幾秒會自動備份到你 GitHub 帳號裡的私人 Gist，並保留每一次的歷史版本，可以選擇還原到任何一個時間點。</p>`
+  :`<div class="grp" style="padding:14px"><b>把資料自動備份到你的 GitHub</b><p class="mut" style="font-size:14px;margin:8px 0">手機遺失、清除 Safari 資料或換手機時，都能從雲端還原。只需設定一次：</p>
+   <ol style="font-size:14px;overflow-wrap:anywhere;padding-left:20px;margin:0 0 10px;line-height:1.7"><li>用電腦或手機打開 <b>github.com/settings/personal-access-tokens/new</b></li><li>名稱隨意，Expiration 選最長</li><li>Permissions → Account permissions → <b>Gists</b> 選 <b>Read and write</b>（其他都不用勾）</li><li>按 Generate token，複製後貼到下面</li></ol>
+   <input id="gTok" type="password" autocomplete="off" placeholder="貼上 github_pat_… 金鑰" style="width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);margin-bottom:10px"><button class="pill" id="gCon" style="width:100%">連接並開始自動備份</button></div>
+   <p class="hint">金鑰只存在這支手機，只能存取你的 Gist。換新手機時貼上同一把金鑰，就能還原資料。</p>`}
+  <div class="sec">手動備份檔案</div><div class="btns"><button class="pill ghost" id="sExp">匯出備份</button><button class="pill ghost" id="sImp">匯入備份</button></div><input type="file" id="sImpF" accept=".json,application/json" hidden>
+  <p class="hint">也可以手動匯出備份檔存到「檔案」或 iCloud Drive，換手機時再匯入。</p>
   <div class="sec">危險區域</div><button class="pill dg" id="sWipe" style="width:100%">清除所有資料</button>
   <p class="hint" style="text-align:center;margin-top:24px">存貨簿 · 離線可用 · 免費</p></div>`;
   $('[data-b]',el).onclick=()=>popPage(el);
@@ -814,6 +876,12 @@ function openSettings(){
   $('#sLoc',el).onclick=()=>{const v=(prompt('新增位置')||'').trim();if(v&&!S.locs.includes(v)){S.locs.push(v);commit()}};
   $('#sTag',el).onclick=()=>{const v=(prompt('新增標籤')||'').trim();if(v&&!S.tags.includes(v)){S.tags.push(v);commit()}};
   $$('[data-w]',el).forEach(b=>b.onclick=()=>{S.warn=Math.max(5,S.warn+ +b.dataset.w);commit()});
+  el._isSettings=true;
+  const on=(s,f)=>{const x=$(s,el);if(x)x.onclick=f};
+  on('#gCon',()=>{const t=$('#gTok',el).value.trim();if(!t)return toast('請先貼上金鑰');connectGist(t)});
+  on('#gNow',()=>syncNow(true));
+  on('#gRes',restoreGist);
+  on('#gOff',()=>actions('中斷雲端備份？（GitHub 上的備份會保留）',[{t:'中斷連線',dg:1,fn:()=>{G={token:'',id:'',last:'',err:''};saveG();el._render()}}]));
   $('#sExp',el).onclick=exportData;
   $('#sImp',el).onclick=()=>$('#sImpF',el).click();
   $('#sImpF',el).onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!Array.isArray(d.items)||!Array.isArray(d.homes))throw 0;actions(`以備份取代目前所有資料？（備份含 ${d.items.length} 項物品）`,[{t:'匯入並取代',dg:1,fn:()=>{S=Object.assign(DEF(),d);commit();toast('匯入完成')}}])}catch{toast('檔案格式不正確')}})};
@@ -900,9 +968,10 @@ $('#bAdd').onclick=()=>editItem(null);$('#bHome').onclick=openHomes;$('#bSearch'
 $('#bView').onclick=()=>{S.view=S.view==='list'?'grid':'list';save();render()};
 $('#bFold').onclick=()=>{const all=!!$('#bFold').dataset.all;$$('[data-fold]').forEach(b=>S.collapsed[b.dataset.fold]=all);if(!all)Object.keys(S.collapsed).forEach(k=>{if(k.startsWith(S.cat+'|'))S.collapsed[k]=false});save();render()};
 $('#bMore').onclick=()=>actions('',[{t:'掃描條碼查詢',fn:scanLookup},{t:'統計與花費',fn:openStats},{t:'使用紀錄',fn:openHistory},{t:'匯出備份',fn:exportData}]);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)render();else if(syncT)syncNow()});
 (async()=>{
  await DB.open();
+ G=Object.assign(G,await DB.get('gist')||{});
  const d=await DB.get('state');
  if(d&&Array.isArray(d.items))S=Object.assign(DEF(),d);
  navigator.storage?.persist?.();
