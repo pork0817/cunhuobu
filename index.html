@@ -856,8 +856,10 @@ function openSettings(){
    <button class="pill ghost" id="gOff" style="width:100%;color:var(--mute);background:var(--card)">中斷連線（雲端備份會保留）</button>
    <p class="hint">每次修改後幾秒會自動備份到你 GitHub 帳號裡的私人 Gist，並保留每一次的歷史版本，可以選擇還原到任何一個時間點。</p>`
   :`<div class="grp" style="padding:14px"><b>把資料自動備份到你的 GitHub</b><p class="mut" style="font-size:14px;margin:8px 0">手機遺失、清除 Safari 資料或換手機時，都能從雲端還原。只需設定一次：</p>
-   <ol style="font-size:14px;overflow-wrap:anywhere;padding-left:20px;margin:0 0 10px;line-height:1.7"><li>用電腦或手機打開 <b>github.com/settings/personal-access-tokens/new</b></li><li>名稱隨意，Expiration 選最長</li><li>Permissions → Account permissions → <b>Gists</b> 選 <b>Read and write</b>（其他都不用勾）</li><li>按 Generate token，複製後貼到下面</li></ol>
-   <input id="gTok" type="password" autocomplete="off" placeholder="貼上 github_pat_… 金鑰" style="width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);margin-bottom:10px"><button class="pill" id="gCon" style="width:100%">連接並開始自動備份</button></div>
+   <a class="pill ghost" style="text-decoration:none;margin-bottom:10px" target="_blank" rel="noopener" href="https://github.com/settings/tokens/new?scopes=gist&description=%E5%AD%98%E8%B2%A8%E7%B0%BF%E5%82%99%E4%BB%BD">① 在 GitHub 建立備份金鑰</a>
+   <ol style="font-size:14px;overflow-wrap:anywhere;padding-left:20px;margin:0 0 10px;line-height:1.7"><li>按上面按鈕（已自動勾好 <b>gist</b> 權限）</li><li>Expiration 選 <b>No expiration</b>，捲到最下面按 <b>Generate token</b></li><li>複製 <b>ghp_</b> 開頭的金鑰，回來按「② 貼上並連接」</li></ol>
+   <button class="pill" id="gPaste" style="width:100%;margin-bottom:8px">② 貼上並連接</button>
+   <input id="gTok" type="password" autocomplete="off" placeholder="或手動貼上 ghp_… 金鑰" style="width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);margin-bottom:10px"><button class="pill ghost" id="gCon" style="width:100%">連接</button></div>
    <p class="hint">金鑰只存在這支手機，只能存取你的 Gist。換新手機時貼上同一把金鑰，就能還原資料。</p>`}
   <div class="sec">手動備份檔案</div><div class="btns"><button class="pill ghost" id="sExp">匯出備份</button><button class="pill ghost" id="sImp">匯入備份</button></div><input type="file" id="sImpF" accept=".json,application/json" hidden>
   <p class="hint">也可以手動匯出備份檔存到「檔案」或 iCloud Drive，換手機時再匯入。</p>
@@ -878,6 +880,7 @@ function openSettings(){
   $$('[data-w]',el).forEach(b=>b.onclick=()=>{S.warn=Math.max(5,S.warn+ +b.dataset.w);commit()});
   el._isSettings=true;
   const on=(s,f)=>{const x=$(s,el);if(x)x.onclick=f};
+  on('#gPaste',async()=>{try{const t=(await navigator.clipboard.readText()).trim();if(!/^(ghp_|github_pat_)/.test(t))return toast('剪貼簿裡沒有金鑰，請先在 GitHub 複製');connectGist(t)}catch(e){toast('無法讀取剪貼簿，請手動貼到下面欄位');$('#gTok',el).focus()}});
   on('#gCon',()=>{const t=$('#gTok',el).value.trim();if(!t)return toast('請先貼上金鑰');connectGist(t)});
   on('#gNow',()=>syncNow(true));
   on('#gRes',restoreGist);
